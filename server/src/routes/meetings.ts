@@ -683,9 +683,13 @@ meetingStatusRouter.patch('/:id/status', verifyToken, async (req, res) => {
       });
       emailPayload = { to: '', subject: rendered.subject, html: rendered.html, attachments: momEmailAttachments.length ? momEmailAttachments : undefined };
     } else if (status === 'RESCHEDULED') {
+      // The new time, mode and place, so the client email can state them (Annie, 30 Nov 2026).
       const rendered = await renderMailTemplate('RESCHEDULED', {
         clientName: lead.name,
         reason: rescheduledReason?.trim() || '—',
+        newDateTime: newScheduledAt ? istDateTimeLabel(newScheduledAt, { weekday: true }) : '—',
+        meetingMode: (normalizedRescheduleMode && meetingRules.modes[normalizedRescheduleMode as keyof typeof meetingRules.modes]?.label) || normalizedRescheduleMode || '—',
+        meetingLocation: normalizedRescheduleLocation || '—',
       });
       emailPayload = { to: '', subject: rendered.subject, html: rendered.html };
     } else if (status === 'NO_SHOW') {

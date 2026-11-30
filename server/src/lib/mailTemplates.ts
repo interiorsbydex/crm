@@ -115,11 +115,12 @@ export const MAIL_TEMPLATES: MailTemplateDef[] = [
     code: 'RESCHEDULED',
     label: 'Meeting rescheduled',
     description: 'Sent automatically to the client when a meeting is rescheduled.',
-    placeholders: ['clientName', 'reason'],
+    placeholders: ['clientName', 'reason', 'newDateTime', 'meetingMode', 'meetingLocation'],
     defaultSubject: 'Meeting Rescheduled — Interiors by DeX',
     defaultHtml: `<p>Dear {{clientName}},</p>
 <p>Your meeting has been rescheduled. Reason: {{reason}}</p>
-<p>Our team will reach out shortly to confirm the new time.<br/><em>Team Interiors by DeX</em></p>`,
+<p><strong>New date &amp; time:</strong> {{newDateTime}}<br/><strong>Mode:</strong> {{meetingMode}}<br/><strong>Location:</strong> {{meetingLocation}}</p>
+<p>Please let us know if this time doesn't suit you.<br/><em>Team Interiors by DeX</em></p>`,
   },
   {
     code: 'ON_HOLD',
@@ -309,6 +310,9 @@ const PLACEHOLDER_HELP: Record<string, { meaning: string; example: string }> = {
   kind: { meaning: 'What kind of next step it is (call, meeting or task).', example: 'call' },
   details: { meaning: 'The details of the next step, as typed by the team.', example: 'Share the revised quotation.' },
   reason: { meaning: 'The reason entered by the team.', example: 'Client travelling' },
+  newDateTime: { meaning: 'The new date and time of the rescheduled meeting.', example: 'Wed, 3 Dec 2026, 11:30' },
+  meetingMode: { meaning: 'How the rescheduled meeting happens (visit, virtual, and so on).', example: 'Site Visit' },
+  meetingLocation: { meaning: 'Where the rescheduled meeting takes place.', example: "Client's site, Adyar" },
   revivalDate: { meaning: 'The date the project is expected to restart.', example: '10 Jan 2027' },
   externalNotesHtml: { meaning: 'The notes meant for the client, shown as their own paragraph. Empty when there are none.', example: 'Note: We will call you after the festival.' },
   feedbackUrl: { meaning: 'The web address of the feedback form. Use it inside a link.', example: 'https://…' },
@@ -371,7 +375,7 @@ export async function getWelcomeMailAttachments(): Promise<MasterMailAttachment[
   return (await getMailTemplateOverrides()).OB_OBM_WELCOME?.attachments ?? [];
 }
 
-function fillPlaceholders(template: string, vars: Record<string, string>): string {
+export function fillPlaceholders(template: string, vars: Record<string, string>): string {
   return template.replace(/\{\{(\w+)\}\}/g, (_, key) => vars[key] ?? '');
 }
 
