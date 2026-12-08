@@ -261,10 +261,9 @@ export default function LeadList() {
       .catch(() => {});
   }, [leads]);
 
-  const load = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
-    try {
-      const params = new URLSearchParams({ page: String(page), limit: '50' });
+  // The list's filters and sort as query params (shared by the list and "select all matching").
+  const buildListParams = useCallback(() => {
+      const params = new URLSearchParams();
       if (filters.search) params.set('search', filters.search);
       if (filters.stage) params.set('stage', filters.stage);
       if (filters.source) params.set('source', filters.source);
@@ -294,6 +293,15 @@ export default function LeadList() {
       if (filters.mine) params.set('mine', filters.mine);
       if (filters.excludeTest) params.set('excludeTest', filters.excludeTest);
       if (sort) { params.set('sort', sort.by); params.set('dir', sort.dir); }
+      return params;
+  }, [filters, sort]);
+
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    try {
+      const params = buildListParams();
+      params.set('page', String(page));
+      params.set('limit', '50');
       const data = await api.get<{ leads: Lead[]; total: number; pages: number }>(`/leads?${params}`);
       setLeads(data.leads);
       setTotal(data.total);
@@ -303,9 +311,63 @@ export default function LeadList() {
     } finally {
       setLoading(false);
     }
-  }, [page, filters, sort]);
+  }, [page, buildListParams]);
 
   useEffect(() => { load(); }, [load]);
+
+  // Branch Head only: tick leads (or every lead matching the filters) and delete them for good.
+  const canBulkDelete = userRole === 'BRANCH_HEAD';
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [deleting, setDeleting] = useState(false);
+  const [selectingAll, setSelectingAll] = useState(false);
+  // A new filter or sort starts a fresh selection, so nothing hidden stays ticked.
+  useEffect(() => { setSelected(new Set()); }, [filters, sort]);
+  const pageIds = leads.map((l) => l.id);
+  const pageAllSelected = pageIds.length > 0 && pageIds.every((id) => selected.has(id));
+  const toggleOne = (id: string) => setSelected((cur) => {
+    const next = new Set(cur);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+  const togglePage = () => setSelected((cur) => {
+    const next = new Set(cur);
+    if (pageAllSelected) pageIds.forEach((id) => next.delete(id)); else pageIds.forEach((id) => next.add(id));
+    return next;
+  });
+  const selectAllMatching = async () => {
+    setSelectingAll(true);
+    try {
+      const params = buildListParams();
+      params.set('idsOnly', '1');
+      const data = await api.get<{ ids: string[] }>(`/leads?${params}`);
+      setSelected(new Set(data.ids));
+    } catch (e: any) {
+      toast.error(e.message || 'Could not select the leads');
+    } finally {
+      setSelectingAll(false);
+    }
+  };
+  const deleteSelected = async () => {
+    const n = selected.size;
+    const typed = window.prompt(
+      `Permanently delete ${n} lead${n === 1 ? '' : 's'}?\n\n`
+      + 'Their calls, meetings, tasks, projects and history are deleted too. This cannot be undone.\n\n'
+      + 'Type DELETE to confirm.',
+    );
+    if (typed === null) return;
+    if (typed.trim().toUpperCase() !== 'DELETE') { toast.error('Not deleted: you did not type DELETE'); return; }
+    setDeleting(true);
+    try {
+      const data = await api.post<{ deleted: number }>('/leads/bulk-delete', { ids: [...selected] });
+      toast.success(`${data.deleted} lead${data.deleted === 1 ? '' : 's'} deleted`);
+      setSelected(new Set());
+      if (page === 1) void load(); else setPage(1);
+    } catch (e: any) {
+      toast.error(e.message || 'Could not delete the leads');
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   // Leads can be created or assigned by other users (CRE, webhooks), so keep
   // the list fresh without a manual reload: re-fetch silently when the tab
@@ -671,6 +733,21 @@ export default function LeadList() {
             <p className="text-xs text-stone-500 font-medium">
               {loading ? 'Loading…' : `${leads.length} of ${total} leads`}
             </p>
+            {canBulkDelete && selected.size > 0 && (
+              <div className="flex items-center gap-3 text-xs" data-testid="bulk-bar">
+                <span className="font-semibold text-stone-700">{selected.size} selected</span>
+                {selected.size < total && (
+                  <button onClick={selectAllMatching} disabled={selectingAll} className="text-brand-600 hover:underline font-medium disabled:opacity-50">
+                    {selectingAll ? 'Selecting…' : `Select all ${total} matching leads`}
+                  </button>
+                )}
+                <button onClick={() => setSelected(new Set())} className="text-stone-500 hover:text-stone-700 font-medium">Clear</button>
+                <button onClick={deleteSelected} disabled={deleting}
+                  className="bg-red-600 text-white px-3 py-1.5 rounded-lg font-semibold hover:bg-red-700 disabled:opacity-50">
+                  {deleting ? 'Deleting…' : 'Delete selected'}
+                </button>
+              </div>
+            )}
           </div>
 
           {loading ? (
@@ -684,6 +761,11 @@ export default function LeadList() {
                 <table className="w-full text-sm">
                   <thead>
                     <tr style={{ background: '#FAF6F2', borderBottom: '1px solid #EDE8E3' }}>
+                      {canBulkDelete && (
+                        <th className="py-2.5 pl-4 pr-0 w-6">
+                          <input type="checkbox" aria-label="Select all leads on this page" checked={pageAllSelected} onChange={togglePage} className="cursor-pointer" />
+                        </th>
+                      )}
                       {(userRole === 'DESIGNER'
                         ? [['Lead ID', 'leadId'], ['Name', 'name'], ['Stage', 'stage'], ['Status', 'status'], ['Value', 'value'], ['Source', 'source'], ['MQL→DQL'], ['DQL→PP'], ['PP→OB'], ['Designer Assignment Age'], ['Created', 'created'], ['Updated', 'updated']]
                         : [['Lead ID', 'leadId'], ['Name', 'name'], ['Stage', 'stage'], ['Status', 'status'], ['Value', 'value'], ['Designer', 'designer'], ['Source', 'source'], ['Intent', 'intent'], ['Rating'], ['Created', 'created'], ['Updated', 'updated']]
@@ -719,6 +801,11 @@ export default function LeadList() {
                           onMouseEnter={(e) => (e.currentTarget.style.background = '#FAF6F2')}
                           onMouseLeave={(e) => (e.currentTarget.style.background = isUnread ? '#FDFAF7' : '')}
                         >
+                          {canBulkDelete && (
+                            <td className="py-3 pl-4 pr-0 w-6" onClick={(e) => e.stopPropagation()}>
+                              <input type="checkbox" aria-label={`Select ${lead.leadId}`} checked={selected.has(lead.id)} onChange={() => toggleOne(lead.id)} className="cursor-pointer" />
+                            </td>
+                          )}
                           <td className="py-3 px-4">
                             <span className="text-brand-600 font-mono text-xs font-bold">{lead.leadId}</span>
                             {lead.isSLABreached && <AlertTriangle size={10} strokeWidth={2.5} className="ml-1 text-red-400 inline" />}

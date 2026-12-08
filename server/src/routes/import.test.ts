@@ -87,7 +87,7 @@ beforeEach(() => {
     { id: 'c2', name: 'Second CRE', role: 'CRE', isActive: true, totalLeadsAssigned: 0 },
   ];
 });
-const headers = 'PID,Lead Name,Contact number,Lead Stage,Designer Name,BL Name,CRE Name,Owner Name';
+const headers = 'PID,Lead Name,Contact number,Lead Stage,Designer Name,BL Name,CRE Name,Owner Name,Notes';
 async function upload(rows: string[], options: { dry?: boolean; status?: string; role?: string; xlsx?: boolean } = {}) {
   const form = new FormData();
   if (options.xlsx) {
@@ -212,6 +212,12 @@ describe('bulk import ownership safety', () => {
     const response = await fetch(`${origin}/import/template`, { headers: { Authorization: 'Bearer BL' } });
     expect(response.status).toBe(200);
     const csv = await response.text();
-    expect(csv).toContain('"Designer Name","BL Name","CRE Name"');
+    expect(csv).toContain('"Designer Name","BL Name","CRE Name","Notes"');
+  });
+  it('saves the Notes column on the lead, and leaves notes empty when the cell is blank', async () => {
+    const { body } = await upload(['X1100,With notes,9990000101,MQL,,,,,Call after 6 pm', 'X1101,No notes,9990000102,MQL,,,,,']);
+    expect(body.imported).toBe(2);
+    expect(state.leads.find((l) => l.leadId === 'X1100').notes).toBe('Call after 6 pm');
+    expect(state.leads.find((l) => l.leadId === 'X1101').notes).toBeUndefined();
   });
 });

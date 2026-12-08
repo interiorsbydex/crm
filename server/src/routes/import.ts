@@ -222,13 +222,13 @@ importRouter.get('/template', verifyToken, requirePermission('LEAD_IMPORT'), (_r
     'Lead Stage', 'Lead Source', 'Project Type', 'Project Type 1', 'Scope', 'Location',
     'Offer Committed', 'Possession Timeline', 'Estimated Value', 'Builder',
     'Expected Interior Handover Date (DD-MM-YYYY)', 'Lead Origin Date (DD-MM-YYYY)',
-    'Designer Name', 'BL Name', 'CRE Name',
+    'Designer Name', 'BL Name', 'CRE Name', 'Notes',
   ];
   const example = [
     'X2001', 'Jane Doe', '9876543210', '', 'jane@example.com', '',
     '2- MQL', 'Referral', 'Apartment', '3BHK', 'FHD', 'Example Layout, Chennai',
     '', '3-6 months', '1500000', 'Example Builders', '', '',
-    '', '', '',
+    '', '', '', 'Prefers a call after 6 pm',
   ];
   const csv = [headers, example].map((r) => r.map((v) => `"${v.replace(/"/g, '""')}"`).join(',')).join('\n');
   res.setHeader('Content-Type', 'text/csv');

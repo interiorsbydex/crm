@@ -37,6 +37,7 @@ import {
 import { isAutomationOn } from '../lib/automations.js';
 import { requirePermission, hasPermission } from '../lib/permissions.js';
 import { possessionWhere } from '../lib/possessionFilter.js';
+import { deleteLeadsCascade, BULK_DELETE_MAX } from '../lib/deleteLeads.js';
 import { projectTypeWhere } from '../lib/projectTypeGroup.js';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
@@ -269,6 +270,14 @@ leadsRouter.get('/', verifyToken, async (req, res) => {
       where.expectedObDate = pb;
     }
 
+    // idsOnly=1: just the ids of every matching lead (Branch Head's "select all
+    // N matching leads" before Delete selected), so it uses exactly these filters.
+    if ((req.query as any).idsOnly === '1') {
+      if (user.role !== 'BRANCH_HEAD') return res.status(403).json({ error: 'Only the Branch Head can do this' });
+      const rows = await prisma.lead.findMany({ where, select: { id: true }, take: BULK_DELETE_MAX });
+      return res.json({ ids: rows.map((r: { id: string }) => r.id) });
+    }
+
     const pageNum = Math.max(1, parseInt(page));
     const limitNum = Math.min(200, Math.max(1, parseInt(limit)));
     const skip = (pageNum - 1) * limitNum;
@@ -365,6 +374,27 @@ leadsRouter.get('/', verifyToken, async (req, res) => {
 // ── GET /api/leads/meta/status-summary — counts + value by status (task #88) ──
 // Overall and per-stage breakdown, scoped by the same role rules as the list
 // endpoint, so dashboards/lists can show "12 Active / 3 On Hold / 1 Inactive"
+// ── POST /api/leads/bulk-delete — Branch Head permanently deletes leads ──────
+// Body: { ids: string[] }. Removes each lead with its calls, meetings, tasks,
+// projects, logs and drafts (lib/deleteLeads.ts). Cannot be undone.
+leadsRouter.post('/bulk-delete', verifyToken, requireRole('BRANCH_HEAD'), async (req, res) => {
+  try {
+    const ids = req.body?.ids;
+    if (!Array.isArray(ids) || ids.length === 0 || !ids.every((i: unknown) => typeof i === 'string')) {
+      return res.status(400).json({ error: 'Choose at least one lead to delete' });
+    }
+    if (ids.length > BULK_DELETE_MAX) {
+      return res.status(400).json({ error: `You can delete up to ${BULK_DELETE_MAX} leads at a time` });
+    }
+    const deleted = await deleteLeadsCascade(prisma, ids);
+    await logActivity(req.user!.id, 'LEADS_BULK_DELETED', undefined, { count: deleted });
+    res.json({ deleted });
+  } catch (err) {
+    console.error('[leads] bulk delete failed', err);
+    res.status(500).json({ error: 'Could not delete the leads. Nothing was deleted.' });
+  }
+});
+
 // (and per-stage) without pulling every lead down to the client to tally.
 leadsRouter.get('/meta/status-summary', verifyToken, async (req, res) => {
   try {
