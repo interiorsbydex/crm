@@ -9,6 +9,7 @@ import { Router } from 'express';
 import { prisma } from '../lib/prisma.js';
 import { supabaseAdmin } from '../lib/supabase.js';
 import { recordTeamChange } from '../lib/blTeamHistory.js';
+import { setSignIn } from '../lib/signIn.js';
 import { createClient } from '@supabase/supabase-js';
 
 export const acceptInviteRouter = Router();
@@ -74,28 +75,18 @@ acceptInviteRouter.post('/:token', async (req, res) => {
     // Check if a User record already exists (created by admin invite before this)
     const existingUser = await prisma.user.findUnique({ where: { email: invite.email } });
 
-    // Create Supabase Auth user
+    // Create the sign-in, or — if one already exists for this email — set the
+    // password they just chose on it. Stop here if neither works: the invite
+    // stays open and the person sees an error, instead of "account ready" with
+    // a password that was never saved.
     let supabaseId = existingUser?.supabaseId ?? `pending-${Date.now()}`;
     if (supabaseAdmin) {
-      try {
-        const { data, error } = await (supabaseAdmin as any).auth.admin.createUser({
-          email: invite.email,
-          password,
-          email_confirm: true,
-        });
-        if (data?.user?.id) supabaseId = data.user.id;
-        if (error) {
-          console.warn('[accept-invite] Supabase create error:', error.message);
-          // Someone invited again who already has a sign-in (e.g. rejoining):
-          // the password they just chose becomes their password.
-          if (existingUser?.supabaseId && !existingUser.supabaseId.startsWith('pending-')) {
-            const { error: updErr } = await (supabaseAdmin as any).auth.admin.updateUserById(existingUser.supabaseId, { password });
-            if (updErr) console.warn('[accept-invite] Supabase password update error:', updErr.message);
-          }
-        }
-      } catch (e) {
-        console.warn('[accept-invite] Supabase admin not available');
+      const signInId = await setSignIn(supabaseAdmin, invite.email, password, existingUser?.supabaseId);
+      if (!signInId) {
+        res.status(502).json({ error: 'Could not save your password. Please try again, or ask your admin for help.' });
+        return;
       }
+      supabaseId = signInId;
     }
 
     // Create or update User record — carry through the blId/designation the
