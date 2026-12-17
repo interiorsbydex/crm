@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { matchSource, normalisePossession, normaliseProjectType, parseNotesDetails, utmFromUrl } from './truePulse.js';
+import { matchSource, normalisePossession, normaliseProjectType, parseNotesDetails, utmFromUrl, withCountryCode } from './truePulse.js';
 
 const SOURCES = [
   { value: 'META_ADS', label: 'Meta Ads' }, { value: 'GOOGLE_ADS', label: 'Google Ads' },
@@ -43,5 +43,21 @@ describe('True Pulse source', () => {
   });
   it('files anything else under Other', () => {
     expect(matchSource('email', SOURCES)).toEqual({ code: 'OTHER', known: false });
+  });
+});
+
+describe('withCountryCode (landing-page CountryCode field)', () => {
+  it('keeps Indian numbers as sent', () => {
+    expect(withCountryCode('9876543210', '+91')).toBe('9876543210');
+    expect(withCountryCode('9876543210', '')).toBe('9876543210');
+  });
+  it('puts a foreign code in front of the number', () => {
+    expect(withCountryCode('7700900123', '+44')).toBe('+44 7700900123');
+    expect(withCountryCode('501234567', '+971')).toBe('+971 501234567');
+  });
+  it('leaves numbers that already have a code, and ignores junk codes', () => {
+    expect(withCountryCode('+44 7700900123', '+44')).toBe('+44 7700900123');
+    expect(withCountryCode('7700900123', 'UK')).toBe('7700900123');
+    expect(withCountryCode('', '+44')).toBe('');
   });
 });

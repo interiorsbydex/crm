@@ -9,7 +9,7 @@ import { routeAdLead, routeQualifiedLead, incrementAssigned } from '../services/
 import { hasAllMqlMandatoryFields } from '../lib/leadMandatoryFields.js';
 import { createNotification } from '../lib/notifications.js';
 import { getCrmSettings } from '../lib/crmSettings.js';
-import { matchSource, normaliseProjectType, parseNotesDetails, utmFromUrl } from '../lib/truePulse.js';
+import { matchSource, normaliseProjectType, parseNotesDetails, utmFromUrl, withCountryCode } from '../lib/truePulse.js';
 
 export const leadWebhooksRouter = Router();
 
@@ -321,10 +321,16 @@ leadWebhooksRouter.post('/agency', async (req, res) => {
 
   try {
     const b = (req.body ?? {}) as Record<string, unknown>;
-    const name = pick(b, 'name', 'full_name', 'fullName');
-    const phone = pick(b, 'phone', 'phone_number', 'phoneNumber', 'mobile');
-    const email = pick(b, 'email', 'email_id', 'emailId');
-    const city = pick(b, 'city', 'location');
+    // Capitalised keys are the landing-page form field names agreed with True
+    // Pulse on 17 Dec 2026 (Name, Email, CountryCode, Phone, City), in case
+    // their platform forwards the form fields as they are.
+    const name = pick(b, 'name', 'full_name', 'fullName', 'Name');
+    const phone = withCountryCode(
+      pick(b, 'phone', 'phone_number', 'phoneNumber', 'mobile', 'Phone'),
+      pick(b, 'countryCode', 'country_code', 'CountryCode'),
+    );
+    const email = pick(b, 'email', 'email_id', 'emailId', 'Email');
+    const city = pick(b, 'city', 'location', 'City');
     const propertyType = pick(b, 'propertyType', 'property_type', 'projectType');
     const budget = pick(b, 'budget', 'estimatedBudget', 'estimated_budget');
     const notesText = pick(b, 'notes', 'note', 'remarks');

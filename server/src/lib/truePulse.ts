@@ -97,3 +97,15 @@ export function matchSource(raw: string, sources: { value: string; label: string
   if (alias && sources.some((s) => s.value === alias)) return { code: alias, known: true };
   return { code: 'OTHER', known: false };
 }
+
+/**
+ * The landing-page forms send the country code in its own field
+ * (CountryCode, agreed with True Pulse 17 Dec 2026). A non-Indian code is
+ * put in front of the number; Indian numbers and numbers that already start
+ * with "+" stay as sent.
+ */
+export function withCountryCode(phone: string, countryCode: string): string {
+  if (!phone || phone.startsWith('+')) return phone;
+  if (!/^\+\d{1,4}$/.test(countryCode) || countryCode === '+91') return phone;
+  return `${countryCode} ${phone}`;
+}
