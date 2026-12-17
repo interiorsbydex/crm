@@ -263,26 +263,34 @@ importRouter.post('/', verifyToken, requirePermission('LEAD_IMPORT'), upload.sin
     });
 
     // Pre-load existing phones + emails + leadIds + designers + BLs.
-    // Duplicate matching against the DB is done on canonicalised (last-10-digit)
-    // phone since existing leads may be stored with/without a country code.
-    const emails = rows.map((r) => r.email).filter(Boolean);
+    // Phones are compared on their last 10 digits after dropping spaces and
+    // other symbols, on both the lead's numbers (phone and phone2), so
+    // "99430 90073", "+91 9943090073" and "9943090073" all match — the same
+    // rule as New Lead and the agency feed (lib/duplicateLeads.ts). Emails match
+    // either email, ignoring case. Before 17 Dec 2026 the import compared the raw
+    // phone column only, so numbers saved with spaces slipped through twice.
+    const rowPhoneKeys = (r: Record<string, string>) =>
+      [r.phone, r.phone2].map((p) => (p ? canonicalPhone(firstPhone(p)) : '')).filter((k) => k.length >= 7);
+    const rowEmails = (r: Record<string, string>) =>
+      [r.email, r.email2].map((e) => e?.trim().toLowerCase()).filter((e): e is string => !!e);
     const leadIds = rows.map((r) => r.leadId).filter(Boolean);
-    const canonicalPhones = rows.map((r) => (r.phone ? canonicalPhone(firstPhone(r.phone)) : '')).filter(Boolean);
-    const [existingLeads, existingLeadIds, staff] = await Promise.all([
-      prisma.lead.findMany({
-        where: {
-          OR: [
-            ...canonicalPhones.map((p) => ({ phone: { endsWith: p } })),
-            ...emails.map((e) => ({ email: { equals: e, mode: 'insensitive' as const } })),
-          ],
-        },
-        select: { phone: true, email: true, leadId: true },
-      }),
+    const phoneKeys = [...new Set(rows.flatMap(rowPhoneKeys))];
+    const emailKeys = [...new Set(rows.flatMap(rowEmails))];
+    const [existingContacts, existingLeadIds, staff] = await Promise.all([
+      prisma.$queryRaw<{ p1: string; p2: string; e1: string | null; e2: string | null }[]>`
+        SELECT right(regexp_replace(phone, '[^0-9]', '', 'g'), 10) AS p1,
+               right(regexp_replace(coalesce(phone2, ''), '[^0-9]', '', 'g'), 10) AS p2,
+               lower(email) AS e1, lower(email2) AS e2
+        FROM leads
+        WHERE right(regexp_replace(phone, '[^0-9]', '', 'g'), 10) = ANY(${phoneKeys}::text[])
+           OR right(regexp_replace(coalesce(phone2, ''), '[^0-9]', '', 'g'), 10) = ANY(${phoneKeys}::text[])
+           OR lower(email) = ANY(${emailKeys}::text[])
+           OR lower(coalesce(email2, '')) = ANY(${emailKeys}::text[])`,
       prisma.lead.findMany({ where: { leadId: { in: leadIds } }, select: { leadId: true } }),
       prisma.user.findMany({ where: { role: { in: ['DESIGNER', 'CRE', 'BL'] } }, select: { id: true, name: true, role: true } }),
     ]);
-    const existingPhoneSet = new Set(existingLeads.map((l) => canonicalPhone(l.phone)));
-    const existingEmailSet = new Set(existingLeads.map((l) => l.email?.toLowerCase()).filter((e): e is string => !!e));
+    const existingPhoneSet = new Set(existingContacts.flatMap((l) => [l.p1, l.p2]).filter((k) => k && k.length >= 7));
+    const existingEmailSet = new Set(existingContacts.flatMap((l) => [l.e1, l.e2]).filter((e): e is string => !!e));
     const existingLeadIdSet = new Set(existingLeadIds.map((l) => l.leadId));
 
     // Get last counter value — advanced past both freshly-generated IDs and
@@ -330,8 +338,9 @@ importRouter.post('/', verifyToken, requirePermission('LEAD_IMPORT'), upload.sin
         continue;
       }
 
-      const phoneKey = canonicalPhone(rawPhone);
-      if (existingPhoneSet.has(phoneKey) || (r.email && existingEmailSet.has(r.email.toLowerCase()))) {
+      const keys = rowPhoneKeys(r);
+      const mails = rowEmails(r);
+      if (keys.some((k) => existingPhoneSet.has(k)) || mails.some((e) => existingEmailSet.has(e))) {
         skippedCount++;
         preview.push({ row: rowNum, status: 'DUPLICATE', phone: rawPhone, name: r.name, reason: 'phone or email already in CRM' });
         continue;
@@ -350,8 +359,8 @@ importRouter.post('/', verifyToken, requirePermission('LEAD_IMPORT'), upload.sin
       const stage = VALID_STAGES.includes(normalisedStage) ? normalisedStage : 'MQL';
 
       // Guard against duplicates within the same file (same phone/email/PID twice).
-      existingPhoneSet.add(phoneKey);
-      if (r.email) existingEmailSet.add(r.email.toLowerCase());
+      keys.forEach((k) => existingPhoneSet.add(k));
+      mails.forEach((e) => existingEmailSet.add(e));
       if (r.leadId) existingLeadIdSet.add(r.leadId);
 
       const providedOwners = {

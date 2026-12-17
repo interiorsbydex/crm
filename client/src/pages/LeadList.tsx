@@ -184,22 +184,40 @@ function avatar(name?: string | null) {
   );
 }
 
+// The list's filters, page and sort are kept for this browser tab, so opening a
+// lead and coming back (or going elsewhere and back) shows the same list
+// (Annie, 17 Dec 2026). A link that carries its own filters, such as a
+// dashboard number, still opens exactly that view.
+type SavedView = { filters?: Record<string, string>; page?: number; sort?: { by: string; dir: 'asc' | 'desc' } | null };
+function savedViewKey(): string {
+  try { return `fyx.leadList.view:${JSON.parse(localStorage.getItem('crm_user') || '{}').id ?? ''}`; } catch { return 'fyx.leadList.view'; }
+}
+function loadSavedView(params: URLSearchParams): SavedView | null {
+  if ([...params.keys()].length) return null;
+  try {
+    const raw = sessionStorage.getItem(savedViewKey());
+    return raw ? (JSON.parse(raw) as SavedView) : null;
+  } catch { return null; }
+}
+
 export default function LeadList() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const [savedView] = useState(() => loadSavedView(searchParams));
   const [leads, setLeads] = useState<Lead[]>([]);
   const [teamMembers, setTeamMembers] = useState<{ id: string; name: string }[]>([]);
   const [allocationOptions, setAllocationOptions] = useState<AllocationOption[]>([]);
   const [total, setTotal] = useState(0);
   const [pages, setPages] = useState(1);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useState(savedView?.page ?? 1);
   const [loading, setLoading] = useState(true);
   // Column sorting is done by the server so it holds across pages (and in the export).
-  const [sort, setSort] = useState<{ by: string; dir: 'asc' | 'desc' } | null>(null);
+  const [sort, setSort] = useState<{ by: string; dir: 'asc' | 'desc' } | null>(savedView?.sort ?? null);
   const [exporting, setExporting] = useState(false);
   // Seed filters from the URL so links elsewhere in the app (e.g. dashboard
   // KPI tiles) can deep-link into a pre-filtered list, e.g. /leads?status=ACTIVE.
-  const [filters, setFilters] = useState({
+  const [filters, setFilters] = useState(() => {
+    const fromUrl = {
     search: '',
     stage: searchParams.get('stage') ?? '',
     source: searchParams.get('source') ?? '',
@@ -232,7 +250,18 @@ export default function LeadList() {
     // your team's), even when Lead Routing & Access lets you see more.
     mine: searchParams.get('mine') ?? '',
     excludeTest: searchParams.get('excludeTest') ?? '',
+    };
+    if (!savedView?.filters) return fromUrl;
+    const restored = { ...fromUrl };
+    for (const k of Object.keys(fromUrl) as (keyof typeof fromUrl)[]) {
+      const v = savedView.filters[k];
+      if (typeof v === 'string') restored[k] = v;
+    }
+    return restored;
   });
+  useEffect(() => {
+    try { sessionStorage.setItem(savedViewKey(), JSON.stringify({ filters, page, sort })); } catch { /* storage full or blocked: the list still works */ }
+  }, [filters, page, sort]);
   const [statusSummary, setStatusSummary] = useState<Record<string, { count: number; value: number }> | null>(null);
 
   const userRole = getCurrentUserRole();

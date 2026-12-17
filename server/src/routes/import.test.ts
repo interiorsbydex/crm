@@ -37,7 +37,12 @@ vi.mock('../lib/prisma.js', () => {
       upsert: async ({ update }: any) => { state.counter = update.lastNum; },
     },
   };
-  return { prisma: { ...db, $transaction: async (fn: any) => {
+  // The import's duplicate lookup: last 10 digits of either phone, either email (any case).
+  const key = (p?: string | null) => (p ?? '').replace(/\D/g, '').slice(-10);
+  const $queryRaw = async (_sql: unknown, phones: string[], _phones: string[], emails: string[]) => state.leads
+    .map((l) => ({ p1: key(l.phone), p2: key(l.phone2), e1: l.email?.toLowerCase() ?? null, e2: l.email2?.toLowerCase() ?? null }))
+    .filter((r) => phones.includes(r.p1) || phones.includes(r.p2) || emails.includes(r.e1 as string) || emails.includes(r.e2 as string));
+  return { prisma: { ...db, $queryRaw, $transaction: async (fn: any) => {
     const snapshot = structuredClone({ leads: state.leads, logs: state.logs, staff: state.staff });
     try { return await fn(db); } catch (e) { Object.assign(state, snapshot); throw e; }
   } } };
@@ -197,6 +202,18 @@ describe('bulk import ownership safety', () => {
     expect(body.preview[0].status).toBe('INVALID');
     expect(state.leads).toHaveLength(0); expect(state.logs).toHaveLength(0);
     expect(state.staff.slice(2).map((s) => s.totalLeadsAssigned)).toEqual([0, 0]);
+  });
+  it('skips a number already in FYX even when it was saved with spaces, a +91 or as a second number', async () => {
+    state.leads.push({ id: 'old-1', leadId: 'X0001', phone: '99430 90073' });
+    state.leads.push({ id: 'old-2', leadId: 'X0002', phone: '+91 70940 62682', phone2: '98400 64242' });
+    const { body } = await upload([
+      'X1100,Spaces,9943090073,MQL,,,,',
+      'X1101,Second number,9840064242,MQL,,,,',
+      'X1102,Plus 91,7094062682,MQL,,,,',
+      'X1103,New person,9990000199,MQL,,,,',
+    ]);
+    expect(body.imported).toBe(1); expect(body.skipped).toBe(3);
+    expect(body.preview.filter((r: any) => r.status === 'DUPLICATE').map((r: any) => r.name)).toEqual(['Spaces', 'Second number', 'Plus 91']);
   });
   it('rejects incomplete rows before any allocation', async () => {
     const { body } = await upload(['X1100,,9990000101,Effective Lead,,,,', 'X1101,Missing phone,,Effective Lead,,,,']);

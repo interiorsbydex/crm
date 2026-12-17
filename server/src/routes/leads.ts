@@ -15,6 +15,7 @@ import { npsSurveyForStage } from '../lib/reportDefinitions.js';
 import { designerAssignmentDates, designerAssignmentAgeDays } from '../lib/designerAssignmentAge.js';
 import { logGateBypass, isStrictStage } from '../lib/lenientMode.js';
 import { selectBLForLead, assignLeadToDesigner, incrementAssigned, routeQualifiedLead } from '../services/assignmentService.js';
+import { ownBlForQualification } from '../lib/mqlHandoff.js';
 import { checkStageRequirements, isStageJumpAllowed, FUNNEL_ORDER, getEffectiveStageRules, describeAllowedSkips } from '../config/stageRequirements.js';
 import { computeSystemRating, ratingAfterStageMove } from '../services/intentScoring.js';
 import { getModeRatings } from '../lib/meetingSettings.js';
@@ -1591,11 +1592,18 @@ leadsRouter.patch('/:id', verifyToken, async (req, res) => {
       const qualifiedPastMql = mqlIdx !== -1 && stageIdx !== -1 && stageIdx > mqlIdx;
       const creQualification = prevStage === 'EFFECTIVE_LEAD' && stage === 'MQL'
         && (user.role === 'CRE' || !!lead.assignedCREId || lead.assignedDesigner?.role === 'CRE');
-      // Non-CRE EL → MQL transitions keep their prior assignment behavior.
-      if ((creQualification || qualifiedPastMql || (stage === 'MQL' && prevStage !== 'EFFECTIVE_LEAD')) && !lead.assignedBLId) {
+      // EL → MQL by someone who is not a CRE, on a lead with no CRE (e.g. the
+      // Branch Head or a BL qualifying an imported lead). Before 17 Dec 2026
+      // these got no BL at all; now the BL keeps it, a designer's goes to their
+      // BL, and anyone else's follows Lead Routing & Access (lib/mqlHandoff.ts).
+      const otherQualification = prevStage === 'EFFECTIVE_LEAD' && stage === 'MQL' && !creQualification;
+      if ((creQualification || otherQualification || qualifiedPastMql || (stage === 'MQL' && prevStage !== 'EFFECTIVE_LEAD')) && !lead.assignedBLId) {
         // Admin → Lead Routing & Access: next BL in turn (optionally plus a
         // designer from that BL's team), or nobody when set to manual.
-        const route = await routeQualifiedLead(lead.estimatedValue != null ? Number(lead.estimatedValue) : null);
+        const ownBlId = otherQualification ? ownBlForQualification(user) : null;
+        const route = ownBlId
+          ? { mode: 'BL' as const, blId: ownBlId, designerId: null }
+          : await routeQualifiedLead(lead.estimatedValue != null ? Number(lead.estimatedValue) : null);
         const bl = route.blId ? { id: route.blId } : null;
         const routedDesignerId = stage === 'MQL' && lead.assignedDesigner?.role === 'CRE' ? route.designerId : null;
         if (bl) {
@@ -1616,7 +1624,7 @@ leadsRouter.patch('/:id', verifyToken, async (req, res) => {
             data: { totalLeadsAssigned: { increment: 1 } },
           });
           blAutoAssignment = 'assigned';
-          await createNotification(
+          if (bl.id !== user.id) await createNotification(
             bl.id,
             'BL_ASSIGNED',
             `You have been assigned as BL for lead ${existing.leadId} — ${existing.name}`,
