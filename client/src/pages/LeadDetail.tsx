@@ -2661,9 +2661,12 @@ export default function LeadDetail() {
                   )}
                 </div>
 
-                {/* CRE module Stage 2 — BL pushback form: shown to the assigned BL
-                    at MQL so they can return the lead for re-qualification if needed */}
-                {currentUser?.role === 'BL' && can('LEAD_PUSHBACK_MQL') && lead.stage === 'MQL' && lead.assignedBLId === currentUser?.id && (
+                {/* CRE module Stage 2 — pushback form: shown at MQL to the assigned BL,
+                    and to the Branch Head for any MQL lead (Annie, 17 Dec 2026), so the
+                    lead can go back for re-qualification. Admin → Permissions decides
+                    which of the two roles may (LEAD_PUSHBACK_MQL); the server checks the same. */}
+                {can('LEAD_PUSHBACK_MQL') && lead.stage === 'MQL' && !isLocked
+                  && (currentUser?.role === 'BRANCH_HEAD' || (currentUser?.role === 'BL' && lead.assignedBLId === currentUser?.id)) && (
                   <div className="mt-3 pt-2.5 border-t border-gray-100">
                     {!showPushbackForm ? (
                       <button
