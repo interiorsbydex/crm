@@ -119,13 +119,15 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   // If a Branch Head changed this person's role, name or team (or switched
   // them off) since they
   // signed in, pick it up now (once per page load) instead of showing the
-  // old role's screens until they sign out and back in.
+  // old role's screens until they sign out and back in. The same goes for a
+  // browser that still has its sign-in but lost the saved user: without a role
+  // a Business Lead's Designer list on a lead stays empty (allan, 18 Dec 2026).
   useEffect(() => {
     api.get<{ user: { id: string; name: string; email: string; role: string; blId: string | null } }>('/config/me')
       .then(({ user: fresh }) => {
         const stored = getStoredUser() as any;
-        if (!stored || !fresh) return;
-        if (stored.role !== fresh.role || stored.name !== fresh.name || (stored.blId ?? null) !== (fresh.blId ?? null)) {
+        if (!fresh) return;
+        if (!stored || stored.id !== fresh.id || stored.role !== fresh.role || stored.name !== fresh.name || (stored.blId ?? null) !== (fresh.blId ?? null)) {
           localStorage.setItem('crm_user', JSON.stringify({ ...stored, id: fresh.id, name: fresh.name, email: fresh.email, role: fresh.role, blId: fresh.blId ?? null }));
           window.location.reload();
         }
