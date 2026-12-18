@@ -529,12 +529,15 @@ export default function LeadDetail() {
 
   // BL users receive their designer list from the lead-scoped endpoint rather
   // than the admin user directory, which they are not permitted to access.
-  useEffect(() => {
+  // Loaded when the page opens and again on "Change", so one failed load does not
+  // leave the dropdown blank; a list already loaded is kept (allan, 17 Dec 2026).
+  const loadBlTeamDesigners = useCallback((onError?: () => void) => {
     if (getStoredUser()?.role !== 'BL') return;
     api.get<{ designers: { id: string; name: string }[] }>('/leads/meta/designers')
       .then((d) => setBlTeamDesigners(d.designers ?? []))
-      .catch(() => setBlTeamDesigners([]));
+      .catch(() => onError?.());
   }, []);
+  useEffect(() => { loadBlTeamDesigners(); }, [loadBlTeamDesigners]);
 
   // CRE module Stage 2: load BL list when a CRE views an MQL lead awaiting BL allocation
   useEffect(() => {
@@ -2632,7 +2635,13 @@ export default function LeadDetail() {
                     <div className="flex items-center justify-between">
                       <AvatarChip name={lead.assignedDesigner?.name} />
                       {!(getStoredUser()?.role === 'BL' && !can('LEAD_ASSIGN_DIRECT')) && (
-                        <button onClick={() => { setReassignField('designer'); setReassignValue(lead.assignedDesignerId ?? ''); }}
+                        <button onClick={() => {
+                          setReassignField('designer');
+                          setReassignValue(lead.assignedDesignerId ?? '');
+                          loadBlTeamDesigners(() => {
+                            if (!blTeamDesigners.length) toast.error('Could not load the designer list. Please close it and click Change again.');
+                          });
+                        }}
                           className="text-xs text-brand-500 hover:underline">Change</button>
                       )}
                     </div>
